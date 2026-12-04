@@ -9,6 +9,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Nothing yet._
 
+## [4.7.4] — 2026-12-04
+
+### Theme: qa-mcp retest #2 — two more gaps uncovered by v4.7.3 testing
+
+The qa-mcp team retested v4.7.3 the same afternoon it shipped and
+caught two more finding-D style leaks: the navigation-method fix in
+v4.7.3 only patched one of three nav-shaped rules, and the
+tsconfig patch I added in v4.7.1 was mutating user-owned configs
+silently.
+
+Handoff: `docs/HANDOFF_qa-mcp-retest2_2026-12-04.md`.
+
+### Fixed — nav rules N1.5 and N5d bypassed the v4.7.3 findNavMethod patch (finding D recurrence)
+
+v4.7.3 patched the primary navigation rule (rule-01, "I am on" /
+"navigate to") to look up `goto` / `open` / `visit` / `navigate` /
+`load` in priority order instead of blindly emitting `.goto()`. Two
+other nav-shaped rules kept the old pattern:
+
+- **N1.5** — `"<X> page is displayed/loaded/shown/visible/open"`
+- **N5d** — `"<subject> is on (the) <X> page [at 'URL']"`
+
+The qa-mcp retest showed `"Given I am on the login page"` hitting
+N5d (rule-26) and emitting `loginPage.goto()` on a kept POM that
+only had `open()`. The scaffolded project didn't compile.
+
+v4.7.4 extracts a shared `findNavMethod(pom)` helper and routes all
+three nav rules through it. Also exported so the TypeScript API
+consumers can match the matcher's choice in their own tooling.
+
+### Fixed — scaffoldProject silently rewrote user-owned tsconfig.json (finding E)
+
+The v4.7.1 tsconfig-moduleResolution patch (TypeScript 5.5+ removed
+the `node10` alias; the bundled pw-emit template needed updating)
+ran against any existing tsconfig.json in the target repo, whether
+pw-emit had just written it or the user owned it. The review line
+said "tsconfig.json already exists — left untouched" even in the
+patch-applied case.
+
+v4.7.4 only applies the patch to a tsconfig **bdd2pw itself just
+wrote** (tracked via `pw-emit`'s `result.filesWritten`). For a
+pre-existing user-owned tsconfig with the problematic
+`moduleResolution: "node"` setting, scaffoldProject now pushes a
+review warning with the recommended manual update and leaves the
+file alone. "Your config to own" is the policy.
+
 ## [4.7.3] — 2026-12-04
 
 ### Theme: qa-mcp retest — close the three gaps in v4.7.2, plus a sub-bug of finding 2
