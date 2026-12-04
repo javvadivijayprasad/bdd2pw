@@ -394,6 +394,64 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
     });
   }
 
+  // v4.7.2 — qa-mcp handoff item 2. Decide NOW whether the write of
+  // `finalPom` will be skipped, so step matching (below) can bind
+  // against the POM that will actually be on disk rather than the
+  // scanner's candidate.
+  //
+  // Pre-v4.7.2 the matcher always used `finalPom`, and the skip
+  // decision happened after matching. When the scanner's candidate
+  // carried invented field names (e.g. a <div> of help text picked up
+  // as `acceptedUsernamesAreStandardUserlock`) and the POM write was
+  // then skipped, the emitted spec called `loginPage.acceptedUsernamesAreStandardUserlock.fill(...)`
+  // — a member that existed only on the discarded candidate. The
+  // scaffolded project didn't compile; the qa-mcp Copilot session
+  // silently rewrote the spec by hand and reported success.
+  //
+  // The skip condition is a pure function of inputs known here:
+  // the resolver decision, the existing-POM unparseable field count,
+  // and the --force-pom-overwrite opt-in. Keep this duplicated with
+  // the later gate (around step 8) rather than threading a boolean
+  // through the data-source / LLM setup sections above; the two
+  // computations MUST stay identical.
+  const existingUnparseableCountEarly =
+    repoState.unparseableFieldNames.get(pageClassName)?.length ?? 0;
+  const shouldSkipPomEmitEarly =
+    (decision.decision === "AUGMENT" || decision.decision === "REUSE") &&
+    existingUnparseableCountEarly > 0 &&
+    opts.forcePomOverwrite !== true;
+  const existingPomForBindings = repoState.pageObjects.get(pageClassName);
+  const pomForBindings: PageObjectIR =
+    shouldSkipPomEmitEarly && existingPomForBindings
+      ? {
+          // Use the existing on-disk POM's public interface (field
+          // names, method names) — bindings will reference members
+          // that are actually there after bdd2pw refuses the overwrite.
+          ...existingPomForBindings,
+          methods:
+            opts.url && !existingPomForBindings.methods.some((m) => m.name === "goto")
+              ? [
+                  ...existingPomForBindings.methods,
+                  {
+                    name: "goto",
+                    params: [],
+                    body: `await this.page.goto(${JSON.stringify(opts.url)});`,
+                    origin: "generated",
+                  },
+                ]
+              : existingPomForBindings.methods,
+        }
+      : finalPom;
+  if (shouldSkipPomEmitEarly && existingPomForBindings) {
+    reviewItems.push({
+      severity: "info",
+      message:
+        `Spec bindings will resolve against the existing ${pageClassName} on disk ` +
+        `(${existingPomForBindings.fields.length} field(s), ${existingPomForBindings.methods.length} method(s)), not the scanner's candidate. ` +
+        `This is the v4.7.2 fix for the qa-mcp "spec references a POM that wasn't written" shape.`,
+    });
+  }
+
   // 7) Re-match steps now that the final POM is known.
   //    v2.0: when --llm is set, each step that no rule matched is offered
   //    to the LLM (see src/llm/llmStepMatcher.ts). Every LLM-generated
@@ -505,7 +563,10 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   for (const scenario of feature.scenarios) {
     const bindings = await matchScenarioWithLLM(
       scenario.steps,
-      finalPom,
+      // v4.7.2 — qa-mcp handoff item 2. Bindings target the POM that
+      // will actually be on disk after the scaffold, not the scanner's
+      // candidate. See the `pomForBindings` block above.
+      pomForBindings,
       pageVar,
       llmCtx,
     );
@@ -514,7 +575,7 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   // Background steps are treated as a synthetic scenario for batching:
   // they share the same POM context and run together in beforeEach.
   const beforeEachBindings: StepBinding[] = feature.background?.length
-    ? await matchScenarioWithLLM(feature.background, finalPom, pageVar, llmCtx)
+    ? await matchScenarioWithLLM(feature.background, pomForBindings, pageVar, llmCtx)
     : [];
 
   // Outline scenarios — flatten Examples into one test per row.
@@ -536,7 +597,8 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
         }));
         const expanded = await matchScenarioWithLLM(
           expandedSteps,
-          finalPom,
+          // v4.7.2 — handoff item 2; see pomForBindings block above.
+          pomForBindings,
           pageVar,
           llmCtx,
         );
@@ -599,7 +661,10 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   // Helper here keeps the inline loops below readable.
   const buildDetails = (b: StepBinding): string[] | undefined => {
     if (!opts.diagnostics) return undefined;
-    const trace = diagnoseStep(b.step, finalPom, pageVar);
+    // v4.7.2 — diagnose against the same POM the binding resolved
+    // against. Prevents a false "rule declined — no field X" trace
+    // when the kept-POM path is in effect.
+    const trace = diagnoseStep(b.step, pomForBindings, pageVar);
     if (trace.length === 0) return undefined;
     return trace.map((t) => {
       const status = t.matchedButDeclined ? "matched-but-declined" : "no-match";
@@ -729,12 +794,12 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   // call site in the spec. The guard now triggers on REUSE too, because
   // REUSE in the "all fields unparseable" state is just AUGMENT with
   // missingFields=[] — same destructive outcome if we re-emit.
-  const existingUnparseableCount =
-    repoState.unparseableFieldNames.get(pageClassName)?.length ?? 0;
-  const shouldSkipPomEmit =
-    (decision.decision === "AUGMENT" || decision.decision === "REUSE") &&
-    existingUnparseableCount > 0 &&
-    opts.forcePomOverwrite !== true;
+  // v4.7.2 — shouldSkipPomEmit was computed EARLIER (see
+  // `shouldSkipPomEmitEarly` above) so step matching could bind
+  // against the kept-POM interface. Alias the names here to keep the
+  // downstream block untouched.
+  const existingUnparseableCount = existingUnparseableCountEarly;
+  const shouldSkipPomEmit = shouldSkipPomEmitEarly;
   if (shouldSkipPomEmit) {
     reviewItems.push({
       severity: "warn",
@@ -1012,14 +1077,39 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
         }
       }
     }
-    await snapshotBeforeWrite(specPath);
-    await fs.writeFile(specPath, finalSpec, "utf8");
-    filesWritten.push(specPath);
+    // v4.7.2 — qa-mcp handoff item 1 (silent spec overwrite). --force
+    // is already documented as "Overwrite existing spec files" (cli.ts
+    // line 141 since v3.x) but the write below never consulted it; any
+    // pre-existing spec at this path was clobbered. Refuse the write
+    // unless --force or --merge is in effect. Merge mode explicitly
+    // preserves user-blocks above, so it does not need this guard.
+    let specWasWritten = false;
+    if (!opts.force && !opts.merge && !opts.dryRun && (await fs.pathExists(specPath))) {
+      reviewItems.push({
+        severity: "error",
+        file: specPath,
+        message:
+          `Refusing to overwrite ${path.relative(opts.repo, specPath)}: a spec file already exists at this path. ` +
+          `bdd2pw would have replaced its contents; this is destructive when the existing file was authored by hand, by sel2pw, or by another tool.`,
+        suggestion:
+          "Pass --force to overwrite (any existing tests at this path will be lost), --merge to preserve `// bdd2pw:user-block` sections, or --spec-name to write to a different filename.",
+      });
+      process.stdout.write(
+        `[bdd2pw] Refused to overwrite ${specPath}: spec file already exists. Pass --force to override, --merge to preserve user blocks, or --spec-name to write to a different name.\n`,
+      );
+    } else {
+      await snapshotBeforeWrite(specPath);
+      await fs.writeFile(specPath, finalSpec, "utf8");
+      filesWritten.push(specPath);
+      specWasWritten = true;
+    }
 
     // v3.2.0 — TestForge Issue 10: emit a *.spec.meta.json sidecar
     // describing every step's intent / locator / assertion. Off by
     // default; consumers opt in via `opts.metaSidecar`.
-    if (opts.metaSidecar) {
+    // v4.7.2 — gated on specWasWritten so the sidecar never describes
+    // a spec file that disagrees with what's actually on disk.
+    if (opts.metaSidecar && specWasWritten) {
       const sidecar: MetaSidecar = {
         version: PACKAGE_VERSION,
         source: path.relative(opts.repo, opts.feature),
@@ -1036,10 +1126,18 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   }
 
   // 10) Validate
+  // v4.7.2 — qa-mcp handoff item 4. Thread through `tscSkipped` so
+  // callers can tell "tsc ran and found 0 errors" (passed) apart from
+  // "tsc never ran" (unknown). Pre-v4.7.2 collapsed both to
+  // `tscErrorCount: 0` which read as a green type-check and caused the
+  // qa-mcp Copilot session to report success on a repo that didn't
+  // even have node_modules.
   let tscErrorCount = 0;
+  let tscSkipped = true;
   if (!opts.dryRun && !opts.noValidate) {
     const tscResult = await tscValidate(opts.repo);
     tscErrorCount = tscResult.errorCount;
+    tscSkipped = tscResult.skipped;
     reviewItems.push(...tscResult.items);
   }
 
@@ -1096,6 +1194,10 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
     items: reviewItems,
     feature: opts.feature,
     url: opts.url,
+    // v4.7.2 — surface the skip so BDD_REVIEW.md's summary line reads
+    // `... · tsc: SKIPPED (not checked)` instead of looking like a
+    // passing type-check.
+    tscSkipped,
   });
   filesWritten.push(reviewReportPath);
 
@@ -1121,14 +1223,26 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   }
 
   logger.info(
-    { filesWritten: filesWritten.length, reviewItems: reviewItems.length, tscErrorCount },
+    {
+      filesWritten: filesWritten.length,
+      reviewItems: reviewItems.length,
+      tscErrorCount,
+      tscSkipped,
+    },
     "scaffold complete",
   );
 
   // Close the SQLite cache handle if we opened one.
   if (llm?.close) await llm.close().catch(() => undefined);
 
-  return { filesWritten, reviewItems, tscErrorCount, reviewReportPath, driftDetected };
+  return {
+    filesWritten,
+    reviewItems,
+    tscErrorCount,
+    tscSkipped,
+    reviewReportPath,
+    driftDetected,
+  };
 }
 
 /**

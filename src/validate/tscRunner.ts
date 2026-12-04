@@ -18,6 +18,14 @@ import type { ReviewItem } from "../types";
 export interface TscResult {
   errorCount: number;
   items: ReviewItem[];
+  /**
+   * v4.7.2 — qa-mcp handoff item 4. True when the validator returned
+   * without running tsc: `node_modules` missing, local tsc not
+   * invocable, etc. `errorCount: 0` + `skipped: true` means "unknown",
+   * NOT "passed". Callers must surface this so downstream readers and
+   * orchestrators don't take 0 as a type-check green.
+   */
+  skipped: boolean;
 }
 
 export async function tscValidate(repoRoot: string): Promise<TscResult> {
@@ -32,12 +40,14 @@ export async function tscValidate(repoRoot: string): Promise<TscResult> {
   if (!(await fs.pathExists(nodeModulesDir))) {
     return {
       errorCount: 0,
+      skipped: true,
       items: [
         {
           severity: "info",
           message:
             "Skipped tsc --noEmit: node_modules not found in the scaffolded repo. " +
-            "Run `npm install` in the output directory then `npx tsc --noEmit` to validate.",
+            "Run `npm install` in the output directory then `npx tsc --noEmit` to validate. " +
+            "This is NOT a passing type-check — treat the result as unknown until deps are installed.",
         },
       ],
     };
@@ -62,10 +72,13 @@ export async function tscValidate(repoRoot: string): Promise<TscResult> {
     proc.on("error", (err) => {
       resolve({
         errorCount: 0,
+        skipped: true,
         items: [
           {
             severity: "warn",
-            message: `Could not invoke tsc (${err.message}). Skipping validation.`,
+            message:
+              `Could not invoke tsc (${err.message}). Skipping validation. ` +
+              `This is NOT a passing type-check — treat the result as unknown.`,
           },
         ],
       });
@@ -73,7 +86,7 @@ export async function tscValidate(repoRoot: string): Promise<TscResult> {
     proc.on("close", () => {
       const items = parseTscOutput(stdout + "\n" + stderr);
       const errorCount = items.filter((i) => i.severity === "error").length;
-      resolve({ errorCount, items });
+      resolve({ errorCount, skipped: false, items });
     });
   });
 }

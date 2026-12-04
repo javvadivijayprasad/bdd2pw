@@ -319,8 +319,7 @@ program
         process.exit(2);
       }
     } catch (err) {
-      logger.error({ err }, "scaffold failed");
-      process.exit(exitCodeFor(err));
+      reportAndExit(err, "scaffold failed");
     }
   });
 
@@ -341,8 +340,7 @@ program
       });
       console.log(JSON.stringify(result, null, 2));
     } catch (err) {
-      logger.error({ err }, "analyze failed");
-      process.exit(exitCodeFor(err));
+      reportAndExit(err, "analyze failed");
     }
   });
 
@@ -367,8 +365,7 @@ program
       });
       logger.info({ result }, "update-pom complete");
     } catch (err) {
-      logger.error({ err }, "update-pom failed");
-      process.exit(exitCodeFor(err));
+      reportAndExit(err, "update-pom failed");
     }
   });
 
@@ -380,6 +377,59 @@ program
     const { startServer } = await import("./server");
     await startServer({ port: Number(opts.port) });
   });
+
+/**
+ * v4.7.2 — qa-mcp handoff item 6. Produce one plain-English line on
+ * stderr for known failure shapes BEFORE the pino structured log.
+ * Readers (humans at the terminal, assistants wrapping the CLI) get
+ * the actionable sentence without having to parse several hundred
+ * characters of stack. The structured log still follows for operators.
+ *
+ * Returns null when nothing is recognised — callers then fall through
+ * to the pino log unchanged, so behaviour on unknown errors is
+ * unchanged from pre-v4.7.2.
+ */
+function humanErrorLine(err: unknown): string | null {
+  const msg = (err as { message?: string })?.message ?? String(err);
+  const name = (err as { name?: string })?.name ?? "";
+  if (
+    /Could not launch chromium|Executable doesn't exist|browserType\.launch/i.test(msg)
+  ) {
+    return "bdd2pw: couldn't launch chromium. Run `npx playwright install chromium`, then retry.";
+  }
+  if (
+    /ENOENT.*\.feature/i.test(msg) ||
+    (name === "FileSystemError" && /feature/i.test(msg))
+  ) {
+    return `bdd2pw: couldn't read the .feature file — check the path. (${msg})`;
+  }
+  if (/snapshot.*(?:not found|ENOENT|unreadable)|ENOENT.*snapshot/i.test(msg)) {
+    return `bdd2pw: couldn't read the snapshot file passed to --snapshot-file. (${msg})`;
+  }
+  if (name === "GherkinParseError") {
+    return `bdd2pw: the .feature file didn't parse as valid Gherkin. (${msg})`;
+  }
+  if (name === "GovernanceError") {
+    return `bdd2pw: the ai-governance sidecar at --governance-url is unreachable or refused the request. Start the sidecar, or drop --llm, or (test-only) pass --llm-skip-governance. (${msg})`;
+  }
+  if (/ENOTDIR|is not a directory/i.test(msg) && /repo|--repo/i.test(msg)) {
+    return `bdd2pw: --repo points at a file, not a directory. (${msg})`;
+  }
+  return null;
+}
+
+/**
+ * v4.7.2 — convenience around the common catch pattern. Prints the
+ * plain-English line when one is available, then the structured log,
+ * then exits with the mapped code. One source of truth for every
+ * command's error exit path.
+ */
+function reportAndExit(err: unknown, context: string): never {
+  const line = humanErrorLine(err);
+  if (line !== null) process.stderr.write(line + "\n");
+  logger.error({ err }, context);
+  process.exit(exitCodeFor(err));
+}
 
 /**
  * Map error → CLI exit code. See docs/ARCHITECTURE.md §7.

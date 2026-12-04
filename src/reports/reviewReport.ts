@@ -19,6 +19,13 @@ export interface WriteReviewInput {
   items: ReviewItem[];
   feature: string;
   url: string;
+  /**
+   * v4.7.2 — qa-mcp handoff item 4. When true, the type-check step
+   * was skipped (node_modules missing, --no-validate, --dry-run, or
+   * tsc unavailable). The summary line notes this so readers do NOT
+   * mistake "0 errors" for a green type-check.
+   */
+  tscSkipped?: boolean;
 }
 
 export async function writeReviewReport(input: WriteReviewInput): Promise<string> {
@@ -37,8 +44,9 @@ export async function writeReviewReport(input: WriteReviewInput): Promise<string
   lines.push("");
   lines.push("## Summary");
   lines.push("");
+  const tscNote = input.tscSkipped ? " · **tsc: SKIPPED (not checked)**" : "";
   lines.push(
-    `${counts.error} error${counts.error === 1 ? "" : "s"} · ${counts.warn} warning${counts.warn === 1 ? "" : "s"} · ${counts.info} info`,
+    `${counts.error} error${counts.error === 1 ? "" : "s"} · ${counts.warn} warning${counts.warn === 1 ? "" : "s"} · ${counts.info} info${tscNote}`,
   );
   lines.push("");
 

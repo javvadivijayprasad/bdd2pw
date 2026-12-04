@@ -9,6 +9,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Nothing yet._
 
+## [4.7.2] — 2026-12-03
+
+### Theme: qa-mcp handoff — close silent-data-loss + silent-failure surfaces
+
+The qa-mcp team (an MCP server wrapping the published bdd2pw CLI as a
+tool for AI assistants) shipped their first end-to-end run through
+VS Code Copilot and wrote up six findings. Three of them compounded
+into a silent-failure cascade: bdd2pw overwrote an existing spec
+without a warning, emitted a spec that referenced a Page Object it
+had explicitly decided NOT to write, and reported `tscErrorCount: 0`
+when the type-check never ran — so the Copilot assistant saw "0
+errors · 2 warnings" and reported success on a repo that didn't
+compile. v4.7.2 closes all six.
+
+Handoff: `docs/HANDOFF_qa-mcp-findings_2026-12-03.md`.
+
+### Fixed — scaffold silently overwrote an existing spec (finding 1)
+
+`--force` has been documented since v3.x as "Overwrite existing spec
+files" but was never consulted by the write code; any pre-existing
+spec at `tests/<stem>.spec.ts` was clobbered. When sel2pw writes a
+spec and bdd2pw then scaffolds into the same folder, this is exactly
+the shape it hit.
+
+v4.7.2 refuses the write when a spec already exists, unless either
+`--force` or `--merge` is set. A review error pins the refusal; a
+one-line `[bdd2pw] Refused to overwrite ...` notice lands on stdout.
+The meta-sidecar follows the same gate so it can't describe a spec
+file that disagrees with what's on disk.
+
+### Fixed — spec bound to the Page Object that was not written (finding 2)
+
+When the resolver decides AUGMENT or REUSE and the existing POM has
+fields the scanner can't round-trip (`shouldSkipPomEmit`), the POM
+file is kept verbatim — but pre-v4.7.2 the step matcher still bound
+against the scanner's discarded candidate. The resulting spec called
+members that only existed on the candidate (e.g.
+`loginPage.acceptedUsernamesAreStandardUserlock.fill(...)`) — a
+member that doesn't exist on the kept Page Object.
+
+v4.7.2 computes `shouldSkipPomEmit` BEFORE matching and routes
+`matchScenarioWithLLM` / `diagnoseStep` through a
+`pomForBindings` that resolves to the EXISTING on-disk Page Object's
+public interface in the skip case. Bindings therefore reference
+field + method names that are actually there after bdd2pw refuses the
+overwrite, or fall to clearly-labelled TODOs the review report
+surfaces.
+
+### Fixed — static help-text nominated as a POM field (finding 3)
+
+The SauceDemo login page's "Accepted usernames are: standard_user
+…" and "Password for all users: secret_sauce" blocks are `<div>`s
+with no role / name / label / placeholder / testId but a long text
+body. The scanner nominated them as field candidates, producing
+`acceptedUsernamesAreStandardUserlock` and
+`passwordForAllUsersHeading` — both nothing a Gherkin step would
+ever ask for and a hazard for the step matcher.
+
+v4.7.2 drops elements at the `pickLocator` entry when they look like
+static prose: no explicit affordance (name / label / placeholder /
+testId / interactive ARIA role) and text > 60 chars. Short status
+regions (`<div id="error">Your password is invalid!</div>`) still
+flow through — they carry an id and short text, and the existing
+status-region handling continues to apply.
+
+### Added — `tscSkipped` on `ScaffoldResult` (finding 4)
+
+Pre-v4.7.2 the scaffold result reported `tscErrorCount: 0` whether
+tsc had passed or had never run (no `node_modules` in the scaffolded
+repo). The qa-mcp wrapper and its Copilot assistant took 0 as green;
+the scaffolded project actually didn't compile.
+
+v4.7.2 adds `tscSkipped: boolean` to `ScaffoldResult` and `TscResult`.
+`BDD_REVIEW.md`'s summary line reads `0 errors · 2 warnings · 1 info
+· **tsc: SKIPPED (not checked)**` in that state, so humans AND
+assistant wrappers can tell "ran clean" apart from "never ran". The
+info item pushed into `reviewItems` says explicitly that the result
+is NOT a passing type-check.
+
+### Fixed — `test.step` labels used the normalised text, not the raw Gherkin (finding 5)
+
+`stepNormalizer` rewrites `in the field` → `into the field` (among
+other canonicalisations) for tolerant rule matching. But the
+`StepBinding.step.text` that reached the emitter was the normalised
+copy — so a feature file saying `I enter "x" in the username field`
+produced a `test.step("When I enter \"x\" into the username field",
+...)` label that no longer greps against the `.feature`.
+
+v4.7.2 wraps every rule-matched binding to restore `step` to the
+ORIGINAL object (identity-preserving — if the normaliser didn't
+change the text, nothing happens). Labels now match the feature file
+verbatim.
+
+### Added — plain-English stderr line for known failures (finding 6)
+
+`cli.ts` now wraps the three catch sites (`scaffold`, `analyze`,
+`update-pom`) in `reportAndExit()`, which prints a one-sentence
+plain-English line to stderr BEFORE the pino structured log for
+recognised failure shapes:
+
+- Playwright chromium not installed → "bdd2pw: couldn't launch
+  chromium. Run `npx playwright install chromium`, then retry."
+- `.feature` file missing / unreadable
+- `--snapshot-file` path unreadable
+- `GherkinParseError` — file didn't parse as Gherkin
+- `GovernanceError` — ai-governance sidecar unreachable
+- `--repo` points at a file, not a directory
+
+Unknown errors fall through to the pino log unchanged, so
+non-recognised shapes behave as before.
+
 ## [4.7.1] — 2026-11-16
 
 ### Theme: POMWright PoC — three review gates closed (POMWright#73)
