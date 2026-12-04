@@ -9,6 +9,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Nothing yet._
 
+## [4.7.5] — 2026-12-04
+
+### Theme: qa-mcp retest #3 — root-cause finding D
+
+The qa-mcp team retested v4.7.4 and the goto-vs-open bug came back,
+same symptom as v4.7.3. Their diagnosis (reading `dist/index.js`,
+spotting a method-count discrepancy in the review line, tracing it
+to a shared array reference) was precise enough that v4.7.5 is a
+one-line fix.
+
+Handoff: `docs/HANDOFF_qa-mcp-retest3_2026-12-04.md`.
+
+### Fixed — step 6.5's `goto` synth escaped via a shared methods array (finding D, root cause)
+
+`buildFinalPom` on the AUGMENT path returned a `finalPomRaw` whose
+`methods` array was the SAME object as the existing POM's methods
+array (shared by reference). Step 6.5 at `src/index.ts` then did
+`finalPom.methods.push({ name: "goto", ... })` to make the goto
+rule bind — and the push also mutated the existing POM's methods
+array held in `repoState.pageObjects`.
+
+`pomForBindings` (v4.7.2 fix) correctly pointed the matcher at the
+existing POM. But the existing POM had just been mutated to include
+the fake `goto`. `findNavMethod` walks `NAV_SYNONYMS` in priority
+order (`goto, open, visit, navigate, load`), returned the injected
+method, and the emitted spec called `loginPage.goto()` even though
+the on-disk class had no such method. The diagnostic "LoginPage.open()
+detected" review line used a different lookup (array-order first
+match) that didn't see the pushed goto, so review and spec disagreed
+— which was the smoking gun qa-mcp spotted.
+
+v4.7.5 clones the methods array when constructing `finalPom`:
+
+```ts
+const finalPom: PageObjectIR = {
+  ...finalPomRaw,
+  fields: finalPomRaw.fields.filter((f) => f.confidence !== "unparseable"),
+  methods: [...finalPomRaw.methods], // <— v4.7.5
+};
+```
+
+The synth push now only affects `finalPom`; `existingPomForBindings`
+stays untouched, `findNavMethod` returns the real `open()`, and the
+emitted spec calls `loginPage.open()`.
+
+`tests/e2e/v475StepSixFiveMutation.test.ts` pins the end-to-end shape
+(existing LoginPage with `open()` + constructor-assigned locators,
+"Given I am on the login page" → spec calls `loginPage.open()` and
+the review's method count equals the file's).
+
 ## [4.7.4] — 2026-12-04
 
 ### Theme: qa-mcp retest #2 — two more gaps uncovered by v4.7.3 testing
