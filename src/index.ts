@@ -158,20 +158,41 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   });
 
   // 2) Scaffold target repo if missing playwright.config.ts
-  const scaffoldResult = await scaffoldProject({
-    repoRoot: opts.repo,
-    templatesDir: opts.templates,
-    baseUrl: opts.url,
-    projectName: feature.name.toLowerCase().replace(/\s+/g, "-"),
-    selfHealing: opts.selfHealing,
-    // v4.3.0 — pw-self-heal integration.
-    selfHealingMode: opts.selfHealingMode,
-    legacyHealing: opts.legacyHealing,
-    dependencyStrategy: opts.dependencyStrategy,
-    // v4.7.0 — POMWright target PoC
-    target: opts.target,
-  });
-  reviewItems.push(...scaffoldResult.warnings);
+  // v4.7.3 — qa-mcp retest finding A. scaffoldProject mutates disk:
+  // it creates package.json / playwright.config.ts / tsconfig.json /
+  // .gitignore when missing, and (critically since v4.7.1) PATCHES an
+  // existing tsconfig.json's `module` and `moduleResolution`. Under
+  // --dry-run the user expects nothing to change, so the call is
+  // skipped entirely. The review picks up a single info line instead
+  // of the usual per-file warnings. `scaffoldResult` is defaulted to
+  // an empty-filesWritten shape so the downstream `filesWritten` seed
+  // still compiles.
+  let scaffoldResult: { filesWritten: string[]; warnings: ReviewItem[] } = {
+    filesWritten: [],
+    warnings: [],
+  };
+  if (!opts.dryRun) {
+    scaffoldResult = await scaffoldProject({
+      repoRoot: opts.repo,
+      templatesDir: opts.templates,
+      baseUrl: opts.url,
+      projectName: feature.name.toLowerCase().replace(/\s+/g, "-"),
+      selfHealing: opts.selfHealing,
+      // v4.3.0 — pw-self-heal integration.
+      selfHealingMode: opts.selfHealingMode,
+      legacyHealing: opts.legacyHealing,
+      dependencyStrategy: opts.dependencyStrategy,
+      // v4.7.0 — POMWright target PoC
+      target: opts.target,
+    });
+    reviewItems.push(...scaffoldResult.warnings);
+  } else {
+    reviewItems.push({
+      severity: "info",
+      message:
+        "Project scaffolding (package.json / playwright.config.ts / tsconfig.json / .gitignore) skipped because --dry-run is set. A real run would create these if missing, and in v4.7.1+ would also patch an existing tsconfig.json's module+moduleResolution to esnext+bundler.",
+    });
+  }
 
   // 3) Scan target repo for existing POMs
   const repoState = await scanRepo(opts.repo);
@@ -421,34 +442,35 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
     existingUnparseableCountEarly > 0 &&
     opts.forcePomOverwrite !== true;
   const existingPomForBindings = repoState.pageObjects.get(pageClassName);
+  // v4.7.3 — qa-mcp retest finding D (sub-bug of v4.7.2 finding 2).
+  // v4.7.2 synthesised a `goto` method onto `pomForBindings` when the
+  // kept POM didn't have one, so a "Given I am on the login page"
+  // step would bind. But the sel2pw-generated LoginPage has `open()`,
+  // not `goto()` — and the kept-POM path is EXACTLY the one where we
+  // must not invent members the on-disk file lacks (same class of
+  // bug as the one v4.7.2 was fixing). v4.7.3 does NOT synth `goto`
+  // onto the kept POM. The matcher will bind the navigation step to
+  // whatever navigation method the existing POM actually exposes
+  // (`goto`, `open`, `visit`, `navigate`, `load`) via the normal
+  // step-rule path, or fall to TODO with a review warning if none
+  // match. A follow-up info item makes the choice visible.
   const pomForBindings: PageObjectIR =
-    shouldSkipPomEmitEarly && existingPomForBindings
-      ? {
-          // Use the existing on-disk POM's public interface (field
-          // names, method names) — bindings will reference members
-          // that are actually there after bdd2pw refuses the overwrite.
-          ...existingPomForBindings,
-          methods:
-            opts.url && !existingPomForBindings.methods.some((m) => m.name === "goto")
-              ? [
-                  ...existingPomForBindings.methods,
-                  {
-                    name: "goto",
-                    params: [],
-                    body: `await this.page.goto(${JSON.stringify(opts.url)});`,
-                    origin: "generated",
-                  },
-                ]
-              : existingPomForBindings.methods,
-        }
-      : finalPom;
+    shouldSkipPomEmitEarly && existingPomForBindings ? existingPomForBindings : finalPom;
   if (shouldSkipPomEmitEarly && existingPomForBindings) {
+    const navMethod = existingPomForBindings.methods.find((m) =>
+      /^(goto|open|visit|navigate|load)$/i.test(m.name),
+    );
     reviewItems.push({
       severity: "info",
       message:
         `Spec bindings will resolve against the existing ${pageClassName} on disk ` +
         `(${existingPomForBindings.fields.length} field(s), ${existingPomForBindings.methods.length} method(s)), not the scanner's candidate. ` +
-        `This is the v4.7.2 fix for the qa-mcp "spec references a POM that wasn't written" shape.`,
+        `v4.7.2 behaviour for the "spec references a POM that wasn't written" shape, with v4.7.3's refinement: ` +
+        `no goto() is synthesised onto the kept POM, so a navigation step binds to the on-disk method name` +
+        (navMethod
+          ? ` (${pageClassName}.${navMethod.name}() detected)`
+          : " — none detected; the step will fall to TODO") +
+        `.`,
     });
   }
 
@@ -830,6 +852,9 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
     });
   }
 
+  // v4.7.3 — qa-mcp retest finding B. Flipped to true in the
+  // spec-refusal branch below so the CLI can exit non-zero.
+  let specRefused = false;
   if (!opts.dryRun) {
     // 8) Emit Page Object
     const pomEmitMode = decision.decision === "CREATE" ? "create" : "augment";
@@ -1083,8 +1108,11 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
     // pre-existing spec at this path was clobbered. Refuse the write
     // unless --force or --merge is in effect. Merge mode explicitly
     // preserves user-blocks above, so it does not need this guard.
+    // v4.7.3 — qa-mcp retest finding B. Also track the refused state
+    // at scaffold-result level so the CLI can exit non-zero.
     let specWasWritten = false;
     if (!opts.force && !opts.merge && !opts.dryRun && (await fs.pathExists(specPath))) {
+      specRefused = true;
       reviewItems.push({
         severity: "error",
         file: specPath,
@@ -1189,23 +1217,34 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   }
 
   // 11) Review report
-  const reviewReportPath = await writeReviewReport({
-    repoRoot: opts.repo,
-    items: reviewItems,
-    feature: opts.feature,
-    url: opts.url,
-    // v4.7.2 — surface the skip so BDD_REVIEW.md's summary line reads
-    // `... · tsc: SKIPPED (not checked)` instead of looking like a
-    // passing type-check.
-    tscSkipped,
-  });
-  filesWritten.push(reviewReportPath);
+  // v4.7.3 — qa-mcp retest finding A. Writing BDD_REVIEW.md under
+  // --dry-run contradicts the flag's "Print plan, write nothing"
+  // documentation. Skip the write; the pino "scaffold complete" log
+  // at the bottom + the returned ScaffoldResult already carry the
+  // plan the user needs. `reviewReportPath` is set to an empty string
+  // in the dry-run path so callers can still destructure the field
+  // without TypeScript complaining.
+  let reviewReportPath = "";
+  if (!opts.dryRun) {
+    reviewReportPath = await writeReviewReport({
+      repoRoot: opts.repo,
+      items: reviewItems,
+      feature: opts.feature,
+      url: opts.url,
+      // v4.7.2 — surface the skip so BDD_REVIEW.md's summary line reads
+      // `... · tsc: SKIPPED (not checked)` instead of looking like a
+      // passing type-check.
+      tscSkipped,
+    });
+    filesWritten.push(reviewReportPath);
+  }
 
   // v3.9.0 — write the LLM telemetry sidecar when opted in. Captures
   // batch sizes, cache hit rate, token usage, latency p50/p95, and
   // estimated cost so operators can measure the v3.5 batching ROI per
   // scaffold. JSON; safe to consume in CI dashboards.
-  if (telemetry) {
+  // v4.7.3 — also gated on dryRun now.
+  if (telemetry && !opts.dryRun) {
     const summary = telemetry.toSummary();
     const sidecarPath = path.join(opts.repo, "artefacts", "llm-stats.json");
     await fs.ensureDir(path.dirname(sidecarPath));
@@ -1240,6 +1279,7 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
     reviewItems,
     tscErrorCount,
     tscSkipped,
+    specRefused,
     reviewReportPath,
     driftDetected,
   };

@@ -9,6 +9,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Nothing yet._
 
+## [4.7.3] — 2026-12-04
+
+### Theme: qa-mcp retest — close the three gaps in v4.7.2, plus a sub-bug of finding 2
+
+The qa-mcp team ran v4.7.2 against the same SauceDemo + sel2pw repro
+that produced the original 3 Dec handoff and reported back the same
+day. Findings 1-5 from the first handoff are confirmed fixed; three
+new findings plus one sub-bug of finding 2 ship in v4.7.3.
+
+Handoff: `docs/HANDOFF_qa-mcp-retest_2026-12-04.md`.
+
+### Fixed — `--dry-run` wrote files, including a destructive tsconfig patch (finding A)
+
+`--dry-run` is documented as "Print plan, write nothing" but the v4.7.1
+tsconfig-moduleResolution patch and the review-report writer both ran
+unconditionally. On an EXISTING sel2pw project a dry run rewrote
+`tsconfig.json`'s `"module": "commonjs"` → `"esnext"` and
+`"moduleResolution": "node"` → `"bundler"`, changing how the project
+compiled. On an EMPTY `--repo` dir a dry run created `.gitignore`,
+`BDD_REVIEW.md`, `package.json`, `playwright.config.ts`, and
+`tsconfig.json`.
+
+v4.7.3 gates every write under `--dry-run`:
+
+- `scaffoldProject` (the pw-emit delegate + tsconfig patch + heal
+  template + artefacts dir) — skipped; a single info item in the
+  review explains what a real run would have done.
+- `writeReviewReport` — skipped; `reviewReportPath` returns `""`.
+- LLM telemetry sidecar — skipped.
+- POM + spec + meta-sidecar writes were already gated via `!opts.dryRun`
+  above the emit block — unchanged.
+
+### Fixed — refused spec overwrite exited with code 0 (finding B)
+
+When v4.7.2's spec-overwrite guard refused the write, the review
+carried an error item and stdout printed the refusal, but the CLI
+still exited 0. MCP wrappers (qa-mcp, attestqa) that key off the exit
+code reported success.
+
+v4.7.3 adds `specRefused: boolean` to `ScaffoldResult`. The CLI
+`scaffold` command exits with code **6** ("refused write") when the
+flag is set. No change to exit codes for any other review-error
+shape, so pre-v4.7.3 orchestrators that distinguish by exit code
+keep working.
+
+### Fixed — `--merge` named in refusal message but missing from `--help` (finding C)
+
+The v4.7.2 spec-refusal message advertised `--force`, `--merge`, and
+`--spec-name` as the three ways forward. `--force` and `--spec-name`
+were registered in commander; `--merge` was API-only (opt-in via
+`merge: true` in the TypeScript API since v3.2.0) and didn't appear
+in `bdd2pw scaffold --help`. Users following the refusal advice hit
+"unknown option '--merge'".
+
+v4.7.3 registers `--merge` in commander and threads `opts.merge` to
+the scaffold call. Behaviour unchanged for anyone already using the
+API flag.
+
+### Fixed — v4.7.2 synthesised goto() onto the kept POM; `loginPage.goto()` didn't exist (finding 2 sub-bug)
+
+v4.7.2's `pomForBindings` extended the kept POM with a fresh `goto()`
+method when none existed, so the navigation step would bind. But
+sel2pw's `LoginPage` exposes `open()`, not `goto()` — same class of
+bug v4.7.2 was fixing: the spec called a member that didn't exist on
+disk.
+
+v4.7.3 removes the synth. The navigation rule in `stepMatcher.ts`
+now looks for any of `goto` / `open` / `visit` / `navigate` / `load`
+on the POM (in that priority order) and binds to whichever exists.
+When none exist it emits a TODO with a clear warning instead of the
+pre-v4.7.3 fallback that emitted `.goto(target)` on a POM that had
+no `goto`, which would throw at runtime. The kept-POM info line in
+the review surfaces which navigation method was detected, if any.
+
 ## [4.7.2] — 2026-12-03
 
 ### Theme: qa-mcp handoff — close silent-data-loss + silent-failure surfaces

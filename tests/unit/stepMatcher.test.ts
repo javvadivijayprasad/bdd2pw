@@ -35,7 +35,19 @@ const pom: PageObjectIR = {
       confidence: "unique",
     },
   ],
-  methods: [],
+  methods: [
+    // v4.7.3 — qa-mcp retest finding D. The real scaffold pipeline
+    // synthesises a `goto()` method onto `finalPom` BEFORE matching
+    // (src/index.ts step 6.5) so the navigation rule always sees one
+    // on CREATE and AUGMENT paths. The nav rule in v4.7.3 no longer
+    // falls back to emitting `.goto(target)` when the method is
+    // missing — it emits a TODO with a warning — so this fixture
+    // must now include goto to stay representative of what the
+    // matcher actually sees in production. Behaviour for POMs that
+    // truly lack any navigation method is covered in
+    // `tests/e2e/v473QaMcpRetest.test.ts`.
+    { name: "goto", params: [], body: "", origin: "generated" },
+  ],
   exists: false,
 };
 
