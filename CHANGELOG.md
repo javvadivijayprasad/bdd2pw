@@ -9,6 +9,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Nothing yet._
 
+## [4.7.6] — 2026-12-04
+
+### Theme: qa-mcp npm-audit handoff — close every high + moderate warning reaching downstream
+
+qa-mcp's `npm audit --omit=dev` through `@testforge-ai/qa-mcp`
+reported 23 warnings transitively from bdd2pw's dependencies
+(10 moderate, 13 high). This release closes every one. Full
+reachability + decision rationale in
+`docs/HANDOFF_npm-audit_2026-12-04.md`.
+
+### Breaking (small) — XLSX input format removed
+
+Every version of the `xlsx` package on npm carries GHSA-4r6h-8v6p-xvw6
+(prototype pollution) and GHSA-5pgg-2g8v-p4x9 (ReDoS). SheetJS now
+distributes maintained builds outside npm, so a version bump isn't
+available. Rather than keep a vulnerable optional dep or pin to a
+CDN-hosted build, v4.7.6 drops XLSX support.
+
+- `--data file.xlsx` now exits with a clear error naming the
+  conversion path: `libreoffice --headless --convert-to csv file.xlsx`
+  or `ssconvert file.xlsx file.csv`. CSV and JSON remain supported.
+- `optionalDependencies.xlsx` removed from `package.json`.
+- `parseXlsx` export removed from `src/data/dataLoader.ts`.
+- No change to CSV or JSON loaders; existing tests pin that behaviour.
+
+### Upgraded — high-severity dependencies
+
+- `zod` ^3.23.8 → ^4.6.6 (GHSA-mrhx-c7xc-m3w5 memory exhaustion).
+  `src/http/schemas.ts` migrated from `z.string().url()` to the
+  standalone `z.url()` constructor (zod 4 split URL/email/uuid into
+  their own schemas). `src/http/routes.ts` migrated from the removed
+  `ZodError.errors` alias to `ZodError.issues`. No other behavioural
+  change; all HTTP endpoints validate the same request shapes.
+- `@faker-js/faker` ^9.3.0 → ^10.4.1 (GHSA-qxc2-j82w-r537 `helpers.fake`
+  code execution). Dotted-path lookup in `synthGenerator.ts` is
+  API-stable across the bump.
+- `openai` (optional) ^4.77.0 → ^5.0.0 — needed to accept zod ^4 in
+  its own schema validation stack. The `new OpenAI({ apiKey })` + 
+  `chat.completions.create({...})` API shape bdd2pw uses is
+  unchanged across v4 → v5.
+
+### Upgraded — moderate-severity transitive deps (via `overrides`)
+
+Direct deps that pull these in (`@cucumber/*`, `archiver`,
+`ts-morph`) don't yet publish fixed releases, so v4.7.6 uses npm
+`overrides` in `package.json` to force safe versions of the leaf
+packages directly. Same effect as a direct bump, but doesn't wait
+on an upstream release.
+
+- `minimatch` pinned to `^10.0.3` (closes GHSA-3g3m-2fjr-6pw4
+  reaching bdd2pw via archiver 7 and ts-morph 22).
+- `glob` pinned to `^11.0.3` (closes GHSA-g3hv-75wg-m249,
+  GHSA-c859-jr93-m5j4 via archiver 7).
+- `uuid` pinned to `^11.1.1` (closes GHSA-w5hq-g745-h8pq via
+  @cucumber/messages 24).
+- `zod` is also in the overrides block so the openai 5.x peerOptional
+  `zod@^3` declaration doesn't pull in zod 3 alongside zod 4 (bdd2pw
+  doesn't use openai's zod-structured-outputs surface, so the peer
+  mismatch is cosmetic).
+
+### Verification
+
+`tests/e2e/v476NpmAudit.test.ts` pins the XLSX-removal shape:
+.xlsx / .xls throw with the conversion-path error; .csv / .json
+unchanged; `parseXlsx` no longer exported. Every other upgrade is
+verified by the full existing test suite running green against the
+new lockfile — no additional targeted test is more informative than
+that for a version-only bump.
+
+**Done means:** `npm audit --omit=dev` in a fresh folder with only
+bdd2pw installed reports no high or critical warnings.
+
 ## [4.7.5] — 2026-12-04
 
 ### Theme: qa-mcp retest #3 — root-cause finding D

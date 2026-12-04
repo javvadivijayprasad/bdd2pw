@@ -30,9 +30,13 @@ export function mountRoutes(app: Application): void {
   app.post("/scaffold", (req: Request, res: Response) => {
     const parsed = ScaffoldRequestSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res
-        .status(400)
-        .json({ error: "ValidationError", details: parsed.error.errors });
+      return (
+        res
+          .status(400)
+          // v4.7.6 — zod 4 renamed `.errors` → `.issues` on ZodError.
+          // The old name's deprecated alias was removed in 4.x.
+          .json({ error: "ValidationError", details: parsed.error.issues })
+      );
     }
     const job = createJob();
     logger.info({ jobId: job.id, kind: "scaffold" }, "job accepted");
@@ -55,9 +59,12 @@ export function mountRoutes(app: Application): void {
   app.post("/analyze", (req: Request, res: Response) => {
     const parsed = AnalyzeRequestSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res
-        .status(400)
-        .json({ error: "ValidationError", details: parsed.error.errors });
+      return (
+        res
+          .status(400)
+          // v4.7.6 — zod 4 renamed `.errors` → `.issues`.
+          .json({ error: "ValidationError", details: parsed.error.issues })
+      );
     }
     const job = createJob();
     logger.info({ jobId: job.id, kind: "analyze" }, "job accepted");
@@ -74,9 +81,12 @@ export function mountRoutes(app: Application): void {
   app.post("/update-pom", (req: Request, res: Response) => {
     const parsed = UpdatePomRequestSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res
-        .status(400)
-        .json({ error: "ValidationError", details: parsed.error.errors });
+      return (
+        res
+          .status(400)
+          // v4.7.6 — zod 4 renamed `.errors` → `.issues`.
+          .json({ error: "ValidationError", details: parsed.error.issues })
+      );
     }
     const job = createJob();
     logger.info({ jobId: job.id, kind: "update-pom" }, "job accepted");

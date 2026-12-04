@@ -1,13 +1,20 @@
 /**
  * Zod request/response validators for the HTTP API.
  * See docs/SCOPE.md §8b and docs/ARCHITECTURE.md §6.
+ *
+ * v4.7.6 — migrated to zod 4 per qa-mcp npm-audit handoff
+ * (GHSA-mrhx-c7xc-m3w5 memory exhaustion in zod <4.6.6). Zod 4
+ * split the per-type refinement schemas (URL, email, uuid, …) into
+ * standalone constructors (`z.url()`, `z.email()`, `z.uuid()`); the
+ * string-chained `.url()` is being phased out. Every refinement that
+ * uses one of the standalone forms is noted inline.
  */
 
 import { z } from "zod";
 
 export const ScaffoldRequestSchema = z.object({
   feature: z.string().min(1),
-  url: z.string().url(),
+  url: z.url(),
   page: z.string().min(1),
   repo: z.string().min(1),
   options: z
@@ -16,7 +23,7 @@ export const ScaffoldRequestSchema = z.object({
       storageState: z.string().optional(),
       headed: z.boolean().optional(),
       llm: z.enum(["anthropic", "openai", "gemini"]).optional(),
-      governanceUrl: z.string().url().optional(),
+      governanceUrl: z.url().optional(),
       templates: z.string().optional(),
       telemetry: z.boolean().optional(),
       noValidate: z.boolean().optional(),
@@ -40,7 +47,7 @@ export type ScaffoldRequest = z.infer<typeof ScaffoldRequestSchema>;
 
 export const AnalyzeRequestSchema = z.object({
   feature: z.string().min(1),
-  url: z.string().url(),
+  url: z.url(),
   options: z
     .object({
       storageState: z.string().optional(),
@@ -53,7 +60,7 @@ export type AnalyzeRequest = z.infer<typeof AnalyzeRequestSchema>;
 
 export const UpdatePomRequestSchema = z.object({
   page: z.string().min(1),
-  url: z.string().url(),
+  url: z.url(),
   repo: z.string().min(1),
   options: z
     .object({
