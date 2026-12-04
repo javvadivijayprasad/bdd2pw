@@ -390,6 +390,17 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   const finalPom: PageObjectIR = {
     ...finalPomRaw,
     fields: finalPomRaw.fields.filter((f) => f.confidence !== "unparseable"),
+    // v4.7.5 — qa-mcp retest #3 finding D root cause. Previously this
+    // kept `finalPomRaw.methods` by reference. On AUGMENT merges the
+    // raw methods array is the SAME object as the existing POM's
+    // methods array; step 6.5 below then does
+    // `finalPom.methods.push({ name: "goto", ... })` which mutated
+    // the existing POM's methods array too. That injected `goto` led
+    // findNavMethod (NAV_SYNONYMS order: goto, open, ...) to pick
+    // the synthesised goto over the real `open()`, producing a spec
+    // that called `loginPage.goto()` on a POM that had no such
+    // method. Clone the array so the synth push can't escape.
+    methods: [...finalPomRaw.methods],
   };
   if (unparseableThisClass.length > 0 && !opts.dryRun) {
     reviewItems.push({
