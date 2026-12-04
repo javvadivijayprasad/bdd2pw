@@ -151,6 +151,20 @@ export function matchStep(step: StepIR, pom: PageObjectIR, pageVar: string): Ste
   const normalisedStep: StepIR =
     normalisedText === step.text ? step : { ...step, text: normalisedText };
 
+  // v4.7.2 — qa-mcp handoff item 5. The matcher works off a normalised
+  // copy so rule regexes are tolerant of LLM phrasing drift, but the
+  // StepBinding that reaches the emitter must carry the ORIGINAL
+  // Gherkin text — the facade uses binding.step.text as the
+  // test.step(...) label. Pre-v4.7.2 the normalised text leaked
+  // through (rules set `step: normalisedStep` because that's what
+  // `build()` received), so a feature file saying `I enter "x" in the
+  // username field` produced a test.step label `... into the ...`
+  // which doesn't grep against the .feature. Wrap: any rule result
+  // whose `.step` is the normalised copy is rewritten back to the
+  // original.
+  const restoreOriginalStep = (binding: StepBinding): StepBinding =>
+    binding.step === normalisedStep ? { ...binding, step } : binding;
+
   // v3.4.0 — domain rule packs run after API + visibility but BEFORE
   // the UI/URL-slug rules. Built as [domain, then registry] so the
   // domain patterns intercept ambiguous prose first when active.
@@ -167,9 +181,9 @@ export function matchStep(step: StepIR, pom: PageObjectIR, pageVar: string): Ste
         // + `bdd2pw coverage` CLI can report which rule bound each
         // step. If the rule's own build() already set a provenance
         // block (extremely rare — no rule does today), leave it alone.
-        if (result.provenance) return result;
+        if (result.provenance) return restoreOriginalStep(result);
         const isDomain = idx < domainCount;
-        return {
+        return restoreOriginalStep({
           ...result,
           provenance: {
             source: "rule",
@@ -178,7 +192,7 @@ export function matchStep(step: StepIR, pom: PageObjectIR, pageVar: string): Ste
               : `rule-${String(idx - domainCount + 1).padStart(2, "0")}`,
             pack: isDomain ? activeDomainRulePacks[idx] : undefined,
           },
-        };
+        });
       }
     }
   }

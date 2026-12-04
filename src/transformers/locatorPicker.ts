@@ -29,6 +29,55 @@ export function pickLocator(
   element: ElementIR,
   allElements: ElementIR[],
 ): LocatorChoice | undefined {
+  // v4.7.2 — qa-mcp handoff item 3. Reject elements that look like
+  // static help-text, not interactive form controls. The specific
+  // trigger: the SauceDemo login page's "Accepted usernames are: ...
+  // standard_user, locked_out_user, ..." and "Password for all users:
+  // secret_sauce" blocks are <div>s with no role/name/label/
+  // placeholder/testId but a long text body, and the scanner nominated
+  // them as field candidates. That produced field names like
+  // `acceptedUsernamesAreStandardUserlock` and
+  // `passwordForAllUsersHeading` — nothing a Gherkin step would ever
+  // ask for, and worse, downstream heuristics sometimes bound
+  // "I enter 'standard_user' in the username field" to them because
+  // the text contained "username".
+  //
+  // Guard: no name, no label, no placeholder, no testId, text > 60
+  // chars, and the role isn't one of the known-interactive ARIA roles
+  // (input / button / link / combobox / checkbox / radio / textbox /
+  // menuitem / tab / switch / option) → return undefined so the
+  // scanner result is silently dropped from field candidates. Static
+  // text used by assertion steps still works because
+  // `I should see "<text>"` is matched by a different, text-anchored
+  // rule that doesn't need a POM field.
+  const INTERACTIVE_ROLES = new Set([
+    "button",
+    "link",
+    "textbox",
+    "combobox",
+    "checkbox",
+    "radio",
+    "menuitem",
+    "tab",
+    "switch",
+    "option",
+    "searchbox",
+    "spinbutton",
+    "slider",
+    "listbox",
+    "menuitemcheckbox",
+    "menuitemradio",
+  ]);
+  const hasAffordance =
+    element.name !== undefined ||
+    element.label !== undefined ||
+    element.placeholder !== undefined ||
+    element.testId !== undefined ||
+    (element.role !== undefined && INTERACTIVE_ROLES.has(element.role));
+  if (!hasAffordance && element.text !== undefined && element.text.trim().length > 60) {
+    return undefined;
+  }
+
   const fieldName = synthFieldName(element);
 
   // 1. getByRole + accessible name — most stable

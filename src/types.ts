@@ -555,6 +555,16 @@ export interface ScaffoldResult {
   filesWritten: string[];
   reviewItems: ReviewItem[];
   tscErrorCount: number;
+  /**
+   * v4.7.2 — qa-mcp handoff item 4. True when tscValidate returned
+   * early because the scaffolded repo had no `node_modules` directory.
+   * In that case `tscErrorCount` is 0 not because the output compiled,
+   * but because nothing was checked. Callers (and the review report)
+   * MUST treat `tscErrorCount: 0 && tscSkipped: true` as "unknown",
+   * not as "passed". Also true when `opts.noValidate` or `opts.dryRun`
+   * caused the validate step itself to be skipped.
+   */
+  tscSkipped: boolean;
   reviewReportPath: string;
   /**
    * v4.2.0 — true iff the DOM snapshot hash differs from the one
