@@ -133,12 +133,12 @@ export async function scaffoldProject(
           severity: "warn",
           file: emittedTsconfig,
           message:
-            `Existing tsconfig.json has moduleResolution=\"node\", which TypeScript 5.5+ treats ` +
+            `Existing tsconfig.json has moduleResolution="node", which TypeScript 5.5+ treats ` +
             `as the removed node10 alias and errors on. bdd2pw did NOT modify your tsconfig — ` +
             `that's your config to own.`,
           suggestion:
-            `Update tsconfig.json manually: change \"module\" to \"esnext\" and \"moduleResolution\" ` +
-            `to \"bundler\" (TS-recommended modern pair; lenient on relative-import extensions). ` +
+            `Update tsconfig.json manually: change "module" to "esnext" and "moduleResolution" ` +
+            `to "bundler" (TS-recommended modern pair; lenient on relative-import extensions). ` +
             `Alternatively use the node16 pair if you prefer explicit .js extensions on relative imports.`,
         });
       }
