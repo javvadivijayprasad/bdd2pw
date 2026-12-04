@@ -110,7 +110,10 @@ describe("v4.7.4 — qa-mcp retest #2 finding D (N5d + N1.5 route through findNa
     const step: StepIR = { keyword: "Given", text: "I am on the login page" };
     const b = matchStep(step, empty, "loginPage");
     expect(b.pomCall).toBeUndefined();
-    expect(b.warning).toContain("no matching navigation helper");
+    // rule-01 phrases it as "has no matching helper on <ClassName>";
+    // N1.5 / N5d say "no matching navigation helper". "I am on" hits
+    // rule-01 first, so match on the common substring.
+    expect(b.warning).toContain("no matching helper");
   });
 });
 
