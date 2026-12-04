@@ -135,6 +135,36 @@ export async function matchSteps(input: MatchStepsInput): Promise<StepBinding[][
 }
 
 /**
+ * v4.7.4 — qa-mcp retest #2 finding D (sub-bug of v4.7.3 finding D).
+ * Shared navigation-method lookup used by every nav-shaped rule.
+ *
+ * Priority order:
+ *   1. goto    — bdd2pw's own synth name (step 6.5 in src/index.ts),
+ *                also the Playwright-idiomatic default
+ *   2. open    — common in sel2pw output and hand-written suites
+ *   3. visit   — Cypress-style; occasionally seen in migrated specs
+ *   4. navigate / load — rarer but legitimate
+ *
+ * Exported so facade-level lookups can match the matcher's choice.
+ * Returns the first existing method name, or `undefined` if none.
+ *
+ * Why this exists: v4.7.3 patched only one of three nav-shaped rules
+ * (rule-01). N1.5 ("<X> page is displayed") and N5d ("<subject> is on
+ * the X page") kept the old pattern of emitting `.goto()` whether or
+ * not the POM had one. "I am on the login page" hit N5d, bound to the
+ * nonexistent `loginPage.goto()`, and the scaffolded project didn't
+ * compile — despite the review correctly reporting "LoginPage.open()
+ * detected" via src/index.ts's pomForBindings diagnostic.
+ */
+export const NAV_SYNONYMS = ["goto", "open", "visit", "navigate", "load"] as const;
+export function findNavMethod(pom: PageObjectIR): string | undefined {
+  for (const name of NAV_SYNONYMS) {
+    if (pom.methods.some((m) => m.name === name)) return name;
+  }
+  return undefined;
+}
+
+/**
  * Try every rule in priority order; return the first match.
  * Falls through to a warning binding when nothing matches.
  */
@@ -413,23 +443,14 @@ const RULES: Rule[] = [
           customBody: `await ${pageVar}.page.goto(${JSON.stringify(target)});`,
         };
       }
-      // v4.7.3 — qa-mcp retest finding D. Look up a navigation method
-      // on the POM by name, accepting the common synonyms sel2pw and
-      // hand-written suites use. Previously this only looked for
-      // `goto` and fell through to `.goto(target)` even on a POM that
-      // had no `goto` at all — the emitted call then threw at runtime.
-      // Priority order: exact `goto` first (bdd2pw's own synth name),
-      // then open/visit/navigate/load. If none exist, fall to TODO
-      // with a clear warning so the user adds whichever navigation
-      // helper their POM should expose.
-      const NAV_SYNONYMS = ["goto", "open", "visit", "navigate", "load"];
-      const navMethod = NAV_SYNONYMS.map((n) =>
-        pom.methods.find((mm) => mm.name === n),
-      ).find((mm) => mm !== undefined);
-      if (navMethod) {
+      // v4.7.3 → v4.7.4 — findNavMethod walks goto/open/visit/
+      // navigate/load. The same helper also serves rules N1.5 and
+      // N5d below so every nav-shaped rule chooses the SAME method.
+      const navName = findNavMethod(pom);
+      if (navName) {
         return {
           step,
-          pomCall: { page: pageVar, method: navMethod.name, args: [] },
+          pomCall: { page: pageVar, method: navName, args: [] },
         };
       }
       return {
@@ -871,16 +892,23 @@ const RULES: Rule[] = [
   {
     pattern:
       /^(?:the )?(.+?) page (?:is|are) (?:displayed|shown|loaded|visible|present|open(?:ed)?)$/i,
-    build: (m, step, pom, pageVar) => {
-      const target = m[1].trim();
-      // Prefer the synthesised goto() if the POM has one; otherwise
-      // emit a goto(target) call.
-      const hasGoto = pom.methods.some((mm) => mm.name === "goto");
+    build: (_m, step, pom, pageVar) => {
+      // v4.7.4 — qa-mcp retest #2 finding D. Route N1.5 through the
+      // same findNavMethod() helper as rule-01 and N5d. Pre-v4.7.4
+      // this rule emitted `.goto()` (or `.goto(target)`) regardless
+      // of what the POM actually had — the sel2pw-generated
+      // LoginPage has `open()` and no `goto()`, so the emitted call
+      // didn't compile.
+      const navName = findNavMethod(pom);
+      if (navName) {
+        return { step, pomCall: { page: pageVar, method: navName, args: [] } };
+      }
       return {
         step,
-        pomCall: hasGoto
-          ? { page: pageVar, method: "goto", args: [] }
-          : { page: pageVar, method: "goto", args: [JSON.stringify(target)] },
+        warning:
+          `Page-displayed step "${step.text}" has no matching navigation helper on ${pom.className} ` +
+          `(looked for ${NAV_SYNONYMS.map((n) => `\`${n}()\``).join(", ")}). ` +
+          `Add one of those methods to the Page Object, or hand-bind this step.`,
       };
     },
   },
@@ -1210,12 +1238,22 @@ const RULES: Rule[] = [
       "i",
     ),
     build: (_m, step, pom, pageVar) => {
-      const hasGoto = pom.methods.some((mm) => mm.name === "goto");
+      // v4.7.4 — qa-mcp retest #2 finding D. This is the rule
+      // qa-mcp's "I am on the login page" step actually hit
+      // (rule-26 per provenance). Pre-v4.7.4 it emitted `.goto()`
+      // unconditionally, so a kept POM that exposes `open()` and no
+      // `goto()` produced a spec that didn't compile. Route through
+      // the same findNavMethod() helper as rule-01 and N1.5.
+      const navName = findNavMethod(pom);
+      if (navName) {
+        return { step, pomCall: { page: pageVar, method: navName, args: [] } };
+      }
       return {
         step,
-        pomCall: hasGoto
-          ? { page: pageVar, method: "goto", args: [] }
-          : { page: pageVar, method: "goto", args: [] },
+        warning:
+          `Background-precondition navigation step "${step.text}" has no matching navigation helper on ${pom.className} ` +
+          `(looked for ${NAV_SYNONYMS.map((n) => `\`${n}()\``).join(", ")}). ` +
+          `Add one of those methods to the Page Object, or hand-bind this step.`,
       };
     },
   },

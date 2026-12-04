@@ -107,15 +107,40 @@ export async function scaffoldProject(
   // runtime goes through `npx playwright test` which handles both.
   // Idempotent: skips if already patched. Follow-up: fix at the pw-emit
   // template level.
+  // v4.7.4 — qa-mcp retest #2 finding E. Pre-v4.7.4 we patched ANY
+  // existing tsconfig with moduleResolution=node, whether bdd2pw just
+  // wrote it or the user owned it from before. The patch ran silently
+  // and the review said "tsconfig.json already exists — left
+  // untouched", which was a lie. Now we only patch a tsconfig bdd2pw
+  // itself just wrote (listed in pw-emit's result.filesWritten). For
+  // a pre-existing user-owned tsconfig we emit a warning instead and
+  // leave the file alone — it's the user's config to update.
   const emittedTsconfig = path.join(opts.repoRoot, "tsconfig.json");
+  const bdd2pwWroteTsconfig = result.filesWritten.some(
+    (f) => path.resolve(f) === path.resolve(emittedTsconfig),
+  );
   if (await fs.pathExists(emittedTsconfig)) {
     try {
       const raw = await fs.readFile(emittedTsconfig, "utf8");
-      if (/"moduleResolution"\s*:\s*"node"(?!(?:16|next))/.test(raw)) {
+      const needsPatch = /"moduleResolution"\s*:\s*"node"(?!(?:16|next))/.test(raw);
+      if (needsPatch && bdd2pwWroteTsconfig) {
         const patched = raw
           .replace(/("module"\s*:\s*)"commonjs"/, '$1"esnext"')
           .replace(/("moduleResolution"\s*:\s*)"node"(?!(?:16|next))/, '$1"bundler"');
         await fs.writeFile(emittedTsconfig, patched, "utf8");
+      } else if (needsPatch && !bdd2pwWroteTsconfig) {
+        warnings.push({
+          severity: "warn",
+          file: emittedTsconfig,
+          message:
+            `Existing tsconfig.json has moduleResolution=\"node\", which TypeScript 5.5+ treats ` +
+            `as the removed node10 alias and errors on. bdd2pw did NOT modify your tsconfig — ` +
+            `that's your config to own.`,
+          suggestion:
+            `Update tsconfig.json manually: change \"module\" to \"esnext\" and \"moduleResolution\" ` +
+            `to \"bundler\" (TS-recommended modern pair; lenient on relative-import extensions). ` +
+            `Alternatively use the node16 pair if you prefer explicit .js extensions on relative imports.`,
+        });
       }
     } catch {
       // Non-fatal — leave the tsconfig as emitted.
