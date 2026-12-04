@@ -140,6 +140,11 @@ program
   .option("--telemetry", "Enable local SQLite failure telemetry", false)
   .option("--force", "Overwrite existing spec files", false)
   .option(
+    "--merge",
+    'v4.7.3 — preserve `// bdd2pw:user-block id="..."` sections in the existing spec across re-scaffolds. Prepends a `// bdd2pw:generated v=... source=...` header to the new spec so later merges can recognise it. Added to --help in v4.7.3 (per qa-mcp retest finding C) — the feature itself has been available via the API since v3.2.0.',
+    false,
+  )
+  .option(
     "--self-healing",
     "v4.3.0 — wire the emitted test suite to @vijaypjavvadi/pw-self-heal (in-process, trained ONNX ranker, no server). Writes tests/fixtures.ts + adds pw-self-heal to devDependencies. Combine with --legacy-healing to keep the v4.2 lib/heal.ts + external SELF_HEALING_URL service shim (deprecated).",
     false,
@@ -272,6 +277,8 @@ program
         noValidate: opts.noValidate === false,
         telemetry: opts.telemetry,
         force: opts.force,
+        // v4.7.3 — qa-mcp retest finding C.
+        merge: opts.merge,
         snapshotFile: opts.snapshotFile,
         // Commander negates --no-discovery into opts.discovery=false
         noDiscovery: opts.discovery === false,
@@ -317,6 +324,20 @@ program
       if (opts.failOnDrift === true && result.driftDetected === true) {
         logger.warn("--fail-on-drift set and DOM drift detected; exiting with code 2");
         process.exit(2);
+      }
+      // v4.7.3 — qa-mcp retest finding B. Exit non-zero when the
+      // scaffold refused to overwrite an existing spec. Pre-v4.7.3
+      // returned 0, so wrapping MCP servers (qa-mcp, attestqa) saw
+      // "success" on a run that didn't do the main thing it was
+      // asked to do. Exit code 6 = "refused write" (new; slots next
+      // to the existing name-based codes in `exitCodeFor`). The
+      // review error + stdout refusal line (printed by scaffold())
+      // still carry the actionable detail.
+      if (result.specRefused === true) {
+        logger.warn(
+          "scaffold refused to overwrite an existing spec; exiting with code 6",
+        );
+        process.exit(6);
       }
     } catch (err) {
       reportAndExit(err, "scaffold failed");

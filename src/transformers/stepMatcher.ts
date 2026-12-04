@@ -413,16 +413,33 @@ const RULES: Rule[] = [
           customBody: `await ${pageVar}.page.goto(${JSON.stringify(target)});`,
         };
       }
-      const hasGoto = pom.methods.some((mm) => mm.name === "goto");
-      if (hasGoto) {
+      // v4.7.3 — qa-mcp retest finding D. Look up a navigation method
+      // on the POM by name, accepting the common synonyms sel2pw and
+      // hand-written suites use. Previously this only looked for
+      // `goto` and fell through to `.goto(target)` even on a POM that
+      // had no `goto` at all — the emitted call then threw at runtime.
+      // Priority order: exact `goto` first (bdd2pw's own synth name),
+      // then open/visit/navigate/load. If none exist, fall to TODO
+      // with a clear warning so the user adds whichever navigation
+      // helper their POM should expose.
+      const NAV_SYNONYMS = ["goto", "open", "visit", "navigate", "load"];
+      const navMethod = NAV_SYNONYMS.map((n) =>
+        pom.methods.find((mm) => mm.name === n),
+      ).find((mm) => mm !== undefined);
+      if (navMethod) {
         return {
           step,
-          pomCall: { page: pageVar, method: "goto", args: [] },
+          pomCall: { page: pageVar, method: navMethod.name, args: [] },
         };
       }
       return {
         step,
-        pomCall: { page: pageVar, method: "goto", args: [JSON.stringify(target)] },
+        warning:
+          `Navigation step "${step.text}" has no matching helper on ${pom.className} ` +
+          `(looked for ${NAV_SYNONYMS.map((n) => `\`${n}()\``).join(", ")}). ` +
+          `Add one of those methods to the Page Object, or hand-bind this step. ` +
+          `bdd2pw does NOT fall back to \`${pageVar}.goto()\` when the method is missing ` +
+          `— the emitted call would throw at runtime.`,
       };
     },
   },

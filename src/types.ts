@@ -565,6 +565,16 @@ export interface ScaffoldResult {
    * caused the validate step itself to be skipped.
    */
   tscSkipped: boolean;
+  /**
+   * v4.7.3 — qa-mcp retest finding B. True when the scaffold refused
+   * to overwrite an existing spec because neither `--force` nor
+   * `--merge` was set. Distinct from tsc errors, drift, and other
+   * review-error shapes: the scaffold didn't do the main thing it was
+   * asked to do (write the spec), so CLI callers want a non-zero exit.
+   * The CLI maps this to exit code 6 ("refused write"). Programmatic
+   * callers can read the flag and decide for themselves.
+   */
+  specRefused: boolean;
   reviewReportPath: string;
   /**
    * v4.2.0 — true iff the DOM snapshot hash differs from the one
