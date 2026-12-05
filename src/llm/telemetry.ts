@@ -163,8 +163,7 @@ export class LLMTelemetry {
   private bindingsGenerated = 0;
   private callsAttempted = 0;
   private modelPricing:
-    | { inputUsdPerMillion: number; outputUsdPerMillion: number }
-    | undefined;
+    { inputUsdPerMillion: number; outputUsdPerMillion: number } | undefined;
   private modelName = "unknown";
 
   constructor(

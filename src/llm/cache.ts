@@ -140,8 +140,7 @@ export async function openSqliteCache(
     const cache: BindingCache = {
       async get(key) {
         const row = getStmt.get(key) as
-          | { value: string; model: string; created_at: string }
-          | undefined;
+          { value: string; model: string; created_at: string } | undefined;
         if (!row) return undefined;
         try {
           return {

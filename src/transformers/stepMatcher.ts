@@ -40,13 +40,7 @@ import { TELECOM_RULES } from "./domains/telecom";
  * both. Passing nothing keeps the registry byte-stable with v3.3.0.
  */
 export type DomainName =
-  | "banking"
-  | "healthcare"
-  | "insurance"
-  | "retail"
-  | "gov"
-  | "education"
-  | "telecom";
+  "banking" | "healthcare" | "insurance" | "retail" | "gov" | "education" | "telecom";
 
 const DOMAIN_RULES: Record<DomainName, Rule[]> = {
   banking: BANKING_RULES,

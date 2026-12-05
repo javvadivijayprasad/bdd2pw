@@ -71,12 +71,13 @@ describe("v4.7.6 — XLSX support removed (qa-mcp npm-audit)", () => {
     ]);
   });
 
-  it("parseXlsx is no longer exported", () => {
+  it("parseXlsx is no longer exported", async () => {
     // Explicit runtime check so a future accidental re-export fails a
     // pinned test rather than quietly reintroducing the dep surface.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const mod = require("../../src/data/dataLoader");
-    expect(mod.parseXlsx).toBeUndefined();
+    // Vitest runs tests under ESM; use dynamic import rather than
+    // require() (which can't resolve relative TS paths in this harness).
+    const mod = await import("../../src/data/dataLoader");
+    expect((mod as Record<string, unknown>).parseXlsx).toBeUndefined();
   });
 
   it("the extensions error lists CSV and JSON (no XLSX) as supported", () => {
