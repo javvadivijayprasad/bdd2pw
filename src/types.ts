@@ -149,13 +149,7 @@ export interface StepBinding {
      */
     ruleId?: string;
     pack?:
-      | "banking"
-      | "healthcare"
-      | "insurance"
-      | "retail"
-      | "gov"
-      | "education"
-      | "telecom";
+      "banking" | "healthcare" | "insurance" | "retail" | "gov" | "education" | "telecom";
     /** Populated when `source === "llm"`. */
     llm?: {
       provider: "anthropic" | "openai" | "gemini";
@@ -470,13 +464,7 @@ export interface ScaffoldOptions {
    * opt in.
    */
   domains?: readonly (
-    | "banking"
-    | "healthcare"
-    | "insurance"
-    | "retail"
-    | "gov"
-    | "education"
-    | "telecom"
+    "banking" | "healthcare" | "insurance" | "retail" | "gov" | "education" | "telecom"
   )[];
   /**
    * v3.6.0 — opt-in rule-trace diagnostics. When true, every step

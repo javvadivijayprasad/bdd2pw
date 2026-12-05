@@ -71,13 +71,7 @@ function ruleBinding(
   overrides: {
     keyword?: string;
     pack?:
-      | "banking"
-      | "healthcare"
-      | "insurance"
-      | "retail"
-      | "gov"
-      | "education"
-      | "telecom";
+      "banking" | "healthcare" | "insurance" | "retail" | "gov" | "education" | "telecom";
   } = {},
 ): StepBinding {
   return {

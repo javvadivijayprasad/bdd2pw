@@ -1,7 +1,7 @@
 /**
  * v4.0.0 — DataLoader.
  *
- * Reads CSV / JSON / XLSX into a normalized `DataRow[]` for injection
+ * Reads CSV / JSON into a normalized `DataRow[]` for injection
  * into Scenario Outline Examples tables.
  *
  * Normalization contract:
@@ -12,9 +12,15 @@
  *   - Empty rows (all-blank cells) are dropped silently — they're
  *     a frequent artifact of hand-edited CSVs.
  *
- * Format detection is by file extension. .xlsx loading is lazy via
- * the `xlsx` optional dep — if missing, the user gets a clear
- * `npm install xlsx` error instead of a module-resolution crash.
+ * Format detection is by file extension.
+ *
+ * v4.7.6 — XLSX support was removed per qa-mcp npm-audit handoff
+ * (2026-12-04): every published version of the `xlsx` package on the
+ * npm registry carries GHSA-4r6h-8v6p-xvw6 and GHSA-5pgg-2g8v-p4x9
+ * (prototype pollution + ReDoS). SheetJS now distributes maintained
+ * builds outside npm. Supported formats are now CSV and JSON only;
+ * users with XLSX data should convert in their own pipeline first
+ * (any editor's Save As, or `ssconvert`, `libreoffice --convert-to csv`).
  *
  * Error model: every loader function throws `DataLoaderError` with
  * a human-readable message. The orchestrator in `scaffold()` catches
@@ -41,7 +47,7 @@ export class DataLoaderError extends Error {
 /**
  * Entry point. Routes by extension to the right parser.
  *
- * @param filePath  Absolute or relative path to a .csv / .json / .xlsx file.
+ * @param filePath  Absolute or relative path to a .csv / .json file.
  * @returns         Array of rows, each a string-keyed dict.
  * @throws DataLoaderError on any read / parse / shape error.
  */
@@ -58,10 +64,17 @@ export function loadDataFile(filePath: string): DataRow[] {
       return parseJson(fs.readFileSync(abs, "utf-8"), filePath);
     case ".xlsx":
     case ".xls":
-      return parseXlsx(abs, filePath);
+      // v4.7.6 — XLSX support removed (see file-level docblock).
+      // Point users at the conversion path instead of swallowing the
+      // intent silently.
+      throw new DataLoaderError(
+        `XLSX support was removed in bdd2pw v4.7.6 (every version of the \`xlsx\` package on npm is vulnerable; SheetJS has moved off npm). ` +
+          `Convert your file to CSV or JSON first — for example \`libreoffice --headless --convert-to csv ${path.basename(filePath)}\` or \`ssconvert ${path.basename(filePath)} ${path.basename(filePath, ext)}.csv\` — and pass the converted file with --data.`,
+        filePath,
+      );
     default:
       throw new DataLoaderError(
-        `Unsupported data file extension "${ext}". Supported: .csv, .json, .xlsx`,
+        `Unsupported data file extension "${ext}". Supported: .csv, .json`,
         filePath,
       );
   }
@@ -224,65 +237,8 @@ export function parseJson(text: string, fileLabel?: string): DataRow[] {
   return rows;
 }
 
-/**
- * XLSX parser — uses the optional `xlsx` dep. Reads the FIRST sheet
- * only; users with multi-sheet workbooks should export the sheet they
- * want to CSV.
- *
- * Lazy-loaded so users who never use XLSX don't need the dep installed.
- */
-export function parseXlsx(absPath: string, fileLabel?: string): DataRow[] {
-  let xlsx: any;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    xlsx = require("xlsx");
-  } catch {
-    throw new DataLoaderError(
-      "xlsx package not installed. Run: npm install xlsx",
-      fileLabel,
-    );
-  }
-  const wb = xlsx.readFile(absPath);
-  const firstSheetName = wb.SheetNames[0];
-  if (!firstSheetName) {
-    throw new DataLoaderError("XLSX has no sheets", fileLabel);
-  }
-  const sheet = wb.Sheets[firstSheetName];
-  // sheet_to_json with header:1 returns array of arrays — we then
-  // promote first row to headers ourselves so the validation flow
-  // matches the CSV path exactly.
-  const aoa: unknown[][] = xlsx.utils.sheet_to_json(sheet, {
-    header: 1,
-    defval: "",
-    blankrows: false,
-    raw: false,
-  });
-  if (aoa.length < 2) {
-    throw new DataLoaderError(
-      "XLSX must have at least a header row and one data row",
-      fileLabel,
-    );
-  }
-  const headers = aoa[0].map((h) => String(h ?? "").trim());
-  validateHeaders(headers, fileLabel);
-  const rows: DataRow[] = [];
-  for (let r = 1; r < aoa.length; r++) {
-    const cells = aoa[r];
-    if (isBlankRow(cells.map((c) => String(c ?? "")))) continue;
-    const row: DataRow = {};
-    for (let c = 0; c < headers.length; c++) {
-      row[headers[c]] = String(cells[c] ?? "").trim();
-    }
-    rows.push(row);
-  }
-  if (rows.length === 0) {
-    throw new DataLoaderError(
-      "XLSX had a header row but no non-empty data rows",
-      fileLabel,
-    );
-  }
-  return rows;
-}
+// v4.7.6 — parseXlsx removed. See file-level docblock and the
+// extension-level throw in loadDataFile() above for the rationale.
 
 // --- helpers ----------------------------------------------------------------
 
